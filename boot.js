@@ -1,0 +1,1 @@
+"use strict";(()=>{(()=>{let t=document.documentElement,e=n=>{try{return localStorage.getItem(n)}catch{return null}};t.dataset.mode=e("level-pitch-mode")==="dark"?"dark":"light";let a=new URLSearchParams(location.search).get("minimal");(a==="1"||a!=="0"&&e("level-pitch-summary")==="1")&&(t.dataset.minimal="")})();})();
