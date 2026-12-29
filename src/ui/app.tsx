@@ -35,5 +35,5 @@ function App() {
 }
 addEventListener('keydown', (e) => { if (e.altKey && e.code === 'KeyM' && !(e.target as Element).closest?.('input[type=text],textarea')) { e.preventDefault(); set({ minimal: !getState().minimal }); } });
 const root = document.getElementById('app')!;
-render(<p class="boot">Reading 11,857 scorecards</p>, root);
+render(<p class="boot">Reading 11,950 scorecards</p>, root);
 start().then(() => render(<App />, root)).catch((e: unknown) => { root.textContent = `Level Pitch could not start in this browser. ${String(e)}`; });
