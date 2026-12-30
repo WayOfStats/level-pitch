@@ -1,4 +1,3 @@
-import { ShiftAxis, scaleOf } from './charts.tsx';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { BatCareer, BowlCareer, Career } from '../core/career.ts';
 import { weakShare } from '../core/career.ts';
@@ -23,7 +22,7 @@ export function Big({ c, m, kind, side, label = METRIC[kind][m] }: { c: Career; 
 /** One lever and one dial. The whole page follows them. */
 export const Swap = () => { const { a, b } = useStore(); return <button type="button" class="vs" aria-label="Swap the two players" onClick={() => set({ a: b, b: a })}>v</button>; };
 export const ParYears = () => { const { cfg } = useStore(); return <Seg small label="Par as played is taken from" value={cfg.parYears} options={[['theirs', 'Par: their years'], ['all', 'Par: all years']] as const} onPick={(parYears) => setCfg({ parYears })} />; };
-export const ParNote = ({ p }: { p: { ref: { years: string }; L: { cfg: { level: number } } } }) => <p class="parnote">Par as played is the average over {p.ref.years}. On level, it is par in {p.L.cfg.level}. <Info title="Which par?">{INFO.parYears}</Info></p>;
+export const ParNote = ({ p }: { p: { ref: { years: string }; L: { cfg: { level: number } } } }) => <p class="parnote">Par as played is the average over {p.ref.years}. On level, it is par in {p.L.cfg.level}. The bracket on a bar is where its levelled figure could plausibly sit. <Info title="Which par?">{INFO.parYears}</Info></p>;
 export function Dock() {
   const t = useLever(), { cfg } = useStore(), ys = useMemo(() => { const p = levelYearsFor(cfg); return p; }, [cfg.fmt, cfg.pool, cfg.peers, cfg.smooth]), i = Math.max(0, ys.indexOf(cfg.level));
   const mark = useRef<HTMLDivElement>(null), [pinned, setPinned] = useState(false);
@@ -53,7 +52,7 @@ const levelYearsFor = (cfg: Parameters<typeof levelsFor>[0]) => levelYears(level
 
 export function Arena() {
   const s = useStore(), { cfg, kind, a, b } = s, p = pair(cfg, kind, a, b), v = verdicts(cfg, kind, a, b), names = shortNames(a, b);
-  const scale = scaleOf([[kind, p, v]]), m = metricsOf(kind).includes(s.metric) ? s.metric : 'avg';
+  const m = metricsOf(kind).includes(s.metric) ? s.metric : 'avg';
   useLayoutEffect(() => { if (p) playIntro(); }, [!!p]);
   const swap = (x: { a?: number; b?: number }) => set(x), off = describe(cfg);
   return (
@@ -79,14 +78,12 @@ export function Arena() {
         <p class="under">Judged with both records at the {cfg.level} level. {off.length > 0 && `${off.join(', ')}. `}{[a, b].some((x) => D.teams[D.players[x].team] === 'Afghanistan') && 'Records of Afghanistan’s players here end in March 2024. '}<Info title="How sure are we?">{INFO.sure} In simulations, “leans” was right 86% of the time and “clearly” 97%; between two greats, 75% and 91%.</Info></p>
         <Next>Switch between “As played” and “On level” in the bar below, then read the first chart.</Next>
         <Dock />
-        <Panel k="01 The shift" title="From the books to the level" tools={<ParYears />} guide="Every row uses the same scale: how far a figure sits from par, in per cent. Equal distances mean equal amounts, par is one straight line, and right is always better. The numbers beside the dots are the real figures. The hollow ring is the record books, read against par over the years played. The solid dot is the same record on level, read against par in the level year. An arrow beside a number means it lies off the scale. The pale bar is where the levelled figure could plausibly sit.">
-          {metricsOf(kind).map((x) => <Shift p={p} kind={kind} m={x} names={names} v={v[x]} scale={scale} />)}
-          <ShiftAxis scale={scale} />
-          <Haul p={p} kind={kind} names={names} />
+        <Panel k="01 The shift" title="From the books to the level" tools={<ParYears />} guide="One chart for each statistic, with the two players side by side. Every bar starts at zero and each statistic has its own scale. The dashed line is par: over the years they played while “As played” is on, and in the level year on level. Under each bar stand the record as played and the record on level. The thin bracket at the top of a bar is where the levelled figure could plausibly sit; an arrow means it runs off the scale. For bowling, a shorter bar is better.">
+          <div class={`cols n${metricsOf(kind).length + 1}`}>{metricsOf(kind).map((x) => <Shift p={p} kind={kind} m={x} names={names} v={v[x]} />)}<Haul p={p} kind={kind} names={names} /></div>
           <ParNote p={p} />
         </Panel>
         <Panel k="02 The river" title={cfg.fmt === 0 ? 'What was normal kept moving' : 'What was normal kept rising'} tools={<Seg small label="Statistic" value={m} options={metricsOf(kind).map((x) => [x, METRIC[kind][x]] as const)} onPick={(x) => set({ metric: x })} />}
-          guide="The pale line is par: what was normal that year. Each dot is one player’s year, and the stem is the distance from par. On level, the line goes flat, its old course stays as a dotted trace, and every dot keeps its proportion to it. For bowlers the chart is turned over, so higher is better.">
+          guide="The pale line is par: what was normal that year. Each dot is one player’s year, and the stem is the distance from par. On level, the line goes flat, its old course stays as a dotted trace, and every dot keeps its proportion to it. The scale starts at zero. For bowlers, below the line is better.">
           <River p={p} kind={kind} m={m} names={names} />
         </Panel>
         <Advanced label="Careers, stress test and working">
@@ -96,8 +93,8 @@ export function Arena() {
           <div class="bursts"><Burst c={p.a} side="a" name={D.players[a].name} /><Burst c={p.b} side="b" name={D.players[b].name} /></div>
         </Panel>}
             {s.deep === 'stress' && <Panel k="04 The stress test" title="Does the answer survive a different judgement?" tools={<Seg small label="Statistic for the stress test" value={m} options={metricsOf(kind).map((x) => [x, METRIC[kind][x]] as const)} onPick={(x) => set({ metric: x })} />}
-            guide="Each row changes one assumption and leaves the rest alone. The scale is the one used in the first chart. Faint ticks show the answer under your settings. Rows where the order flips are marked. Press “use” to adopt a setting.">
-            <Stress p={p} kind={kind} m={m} names={names} scale={scale} onUse={(c) => { set({ cfg: c }); }} />
+            guide="Each row changes one assumption and leaves the rest alone. The scale starts at zero, and the dashed line is par in the level year. Faint ticks show the answer under your settings. Rows where the order flips are marked. Press “use” to adopt a setting.">
+            <Stress p={p} kind={kind} m={m} names={names} onUse={(c) => { set({ cfg: c }); }} />
           </Panel>}
             {s.deep === 'working' && <Ledger a={p.a} b={p.b} names={names} m={m} />}
           </div>

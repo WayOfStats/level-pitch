@@ -60,9 +60,9 @@ export function Method() {
         <ul class="plain">
           <li><b>To level a figure, each year uses its own par.</b> An innings of 1998 is multiplied by par in the level year over par in 1998. This is the calculation in the example above. No setting for the par line changes it.</li>
           <li><b>To judge a figure as it was played, par is the average of the years these players played.</b> Take the first year either of them played to the last, leave out any gap when neither career was open, and pool every run and dismissal in between. One innings counts once, so busy years weigh more. Their own records are taken out, as they are everywhere else.</li>
-          <li><b>“All years” uses the whole history of the format instead.</b> The switch sits beside the chart. It moves the hollow rings, which show the record books. The solid dots, the levelled figures and the verdict stay where they are.</li>
+          <li><b>“All years” uses the whole history of the format instead.</b> The switch sits beside the chart. It moves the par line while “As played” is on. The bars, the levelled figures and the verdict stay where they are.</li>
           <li><b>Even an innings of the level year can move a little.</b> A player’s own runs are left out of the par they are judged against, but not out of the par everyone is brought to. For Kohli in 2026 that is worth about one and a half per cent. For most players it is nothing you would notice.</li>
-          <li><b>On level there is one par.</b> Every year has already been moved to the level year, so the solid dot is read against par in that year. That is why the label shows two numbers, such as “par 36.9 → 35.2”.</li>
+          <li><b>On level there is one par.</b> Every year has already been moved to the level year, so every bar is read against par in that year. That is why the label under the bars shows two numbers, such as “par 36.9 → 35.2”.</li>
           <li><b>All-time follows the same rule.</b> Choose a period there and par becomes the average of that period.</li>
         </ul></H>
       <H k="The list" t="Who you can choose, and who is ranked">

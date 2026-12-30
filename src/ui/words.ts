@@ -4,7 +4,7 @@ import type { Evidence, Metric, Verdict } from '../core/compare.ts';
 import type { Career } from '../core/career.ts';
 
 export const METRIC: Record<Kind, Record<Metric, string>> = { bat: { avg: 'Average', sr: 'Strike rate', econ: '' }, bowl: { avg: 'Average', econ: 'Economy', sr: 'Strike rate' } };
-export const UNIT: Record<Kind, Record<Metric, string>> = { bat: { avg: 'runs per dismissal', sr: 'runs per 100 balls', econ: '' }, bowl: { avg: 'runs per wicket, lower is better', econ: 'runs per over, lower is better', sr: 'balls per wicket, lower is better' } };
+export const UNIT: Record<Kind, Record<Metric, string>> = { bat: { avg: 'runs per dismissal', sr: 'runs per 100 balls', econ: '' }, bowl: { avg: 'runs per wicket, shorter is better', econ: 'runs per over, shorter is better', sr: 'balls per wicket, shorter is better' } };
 export const stat = (c: Career, m: Metric, w: 'raw' | 'era' | 'lev') => (c[w] as unknown as Record<Metric, number>)[m];
 export const digits = (k: Kind, m: Metric) => (m === 'econ' ? 2 : k === 'bat' && m === 'sr' ? 1 : 1);
 export const num = (x: number, d = 1) => (Number.isFinite(x) ? x.toLocaleString('en-GB', { minimumFractionDigits: d, maximumFractionDigits: d }) : 'n/a');
@@ -60,7 +60,7 @@ export const INFO = {
   own: 'A great player raises the par they are judged against. So each player’s own figures leave the par of the years they played. The par of the level year keeps everyone, so all players are brought to the same place and a player’s figure is the same on every page and every card. For Bradman this matters; for most players it barely shows.',
   smooth: 'One year can be odd: few matches, or unusual pitches. So each par blends seven years, with the year itself counting most and years further away counting less. Real sudden changes therefore appear slightly softened.',
   rarity: 'Hundreds are more common in some years than others. We find the score that was as rare then as 100 is in the level year, and count innings that reached it. It measures rarity. It does not claim those innings would have become hundreds.',
-  sure: 'We redraw each player’s series 1,000 times and allow for error in the par. The bar holds the middle 90% of results. If neither player leads in at least 84% of redraws, we call it a tie.',
+  sure: 'We redraw each player’s series 1,000 times and allow for error in the par. The bracket at the top of a bar holds the middle 90% of results. If neither player leads in at least 84% of redraws, we call it a tie.',
   opposition: 'Each innings is scaled by the strength of the side faced, measured over five years and fitted for batting and bowling together. The pool’s total is unchanged each year, so nothing is counted twice.',
   limit: 'This site shows how far each player stood above their own contemporaries. It cannot tell you whether those contemporaries were better or worse than today’s, or who would win if the two met.',
 };

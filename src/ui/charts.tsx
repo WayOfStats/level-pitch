@@ -24,17 +24,6 @@ export const better = (kind: Kind, q: number, par: number) => (kind === 'bat' ? 
 /** Par in the level year, as this pair is measured. */
 export const levelPar = (p: Pair, m: Metric) => { const y = p.a.years[0]; return 'par' in y ? (m === 'avg' ? y.parL : y.parSrL) : m === 'avg' ? (y.parEL * y.parSL) / 6 : m === 'econ' ? y.parEL : y.parSL; };
 export const noBalls = (p: Pair, m: Metric) => m === 'sr' && [p.a, p.b].some((c) => c.kind === 'bat' && c.raw.ballsKnown < 0.5);
-/** Records with too little cricket do not stretch the scale; they sit at its end with an arrow. */
-export function scaleOf(parts: [Kind, Pair | null, Record<Metric, Verdict> | null][]): Scale {
-  const q = [-0.1, 0.1];
-  for (const [kind, p, v] of parts) if (p && v) for (const m of metricsOf(kind)) if (!noBalls(p, m) && v[m].call !== 'none') {
-    const par = levelPar(p, m), was = p.ref.par[m];
-    for (const x of [stat(p.a, m, 'lev'), stat(p.b, m, 'lev'), v[m].a.lo, v[m].a.hi, v[m].b.lo, v[m].b.hi]) if (Number.isFinite(x)) q.push(better(kind, x, par));
-    for (const x of [stat(p.a, m, 'raw'), stat(p.b, m, 'raw')]) if (Number.isFinite(x)) q.push(better(kind, x, was));
-  }
-  const lo = Math.max(-1, Math.min(...q)), hi = Math.min(2.5, Math.max(...q)), pad = (hi - lo) * 0.05;
-  return { lo: lo - pad, hi: hi + pad };
-}
 export const place = (s: Scale, W: number) => (u: number) => 8 + (Math.min(1, Math.max(0, (u - s.lo) / (s.hi - s.lo)))) * (W - 16);
 export const scaleTicks = (s: Scale, W: number) => ticks(s.lo, s.hi, Math.max(3, Math.min(8, Math.floor(W / 58))));
 const pct = (u: number) => (Math.abs(u) < 1e-9 ? 'par' : `${u > 0 ? '+' : '−'}${num(Math.abs(u) * 100, 0)}%`);
@@ -45,62 +34,55 @@ export function Axis({ scale, W }: { scale: Scale; W: number }) {
     {scaleTicks(scale, W).map((u) => <text class={`tick${Math.abs(u) < 1e-9 ? ' zero' : ''}`} x={x(u)} y="18" text-anchor={x(u) < 24 ? 'start' : x(u) > W - 24 ? 'end' : 'middle'}>{pct(u)}</text>)}
     <text class="tick" x="0" y="38">← worse than par</text><text class="tick" x={W} y="38" text-anchor="end">better →</text></svg>;
 }
-export function ShiftAxis({ scale }: { scale: Scale }) {
-  const [ref, W] = useWidth<HTMLDivElement>();
-  return <div class="shift axis-row"><span class="sh-head" /><div class="sh-plot" ref={ref}>{W > 0 && <Axis scale={scale} W={W} />}</div><span /></div>;
+/** Room for the labels left of the bars, in pixels. The names under the bars keep the same margin. */
+const gutter = (most: number, dg: number) => { const n = dg < 0 ? (most < 1000 ? 3 : 4) : num(most, dg).length; return innerWidth <= 700 ? n * 7.3 + 8 : Math.max(46, n * 7.6 + 12); };
+const margin = (most: number, dg: number) => ({ '--g': `${gutter(most, dg)}px` });
+/** Two bars from zero, one for each player, with par as a line through them. Everything here moves with the lever. */
+function Bars({ was, own, par, bands, dg, label }: { was: number[]; own: number[]; par?: [number, number]; bands?: { lo: number; hi: number }[]; dg: number; label: string }) {
+  const t = useLever(), [ref, W] = useWidth<HTMLDivElement>(), phone = innerWidth <= 700, GUT = gutter(par ? Math.max(...par) : Math.max(...was, ...own), dg), H = phone ? 152 : 212, top = 12, base = H - 2;
+  const most = Math.max(...was, ...own, ...(par ?? [])), max = Math.max(most, ...(bands ?? []).map((b) => (Number.isFinite(b.hi) ? Math.min(b.hi, most * 1.3) : 0))), at = (v: number) => base - (Math.min(v, max) / max) * (base - top);
+  const slot = (W - GUT) / 2, bar = Math.min(104, slot * (phone ? 0.84 : 0.78)), now = own.map((l, i) => mix(was[i], l, t)), line = par ? mix(par[0], par[1], t) : NaN, py = par ? at(line) : -99;
+  // the figures stand at the foot of the bars, in one size, clear of the par line
+  const words = now.map((v) => (dg < 0 ? int(v) : num(v, dg))), em = Math.max(...words.map((q) => q.length * 0.62 - (/[.,]/.test(q) ? 0.32 : 0))), tall = now.map((v) => base - at(v)), room = Math.min(...tall.filter((h) => h > 44), par ? base - py - 5 : 999), z = Math.max(phone ? 13 : 15, Math.min(38, (bar - (phone ? 5 : 10)) / em, (room - 16) / 0.74));
+  return (
+    <div class="sh-plot" ref={ref}>{W > 0 && <svg width={W} height={H} role="img" aria-label={label}>
+      {ticks(0, max, 4).map((q) => { const y = at(q); return <g>{q > 0 && <line class="grid" x1={GUT} x2={W} y1={y} y2={y} />}{Math.abs(y - py) > 24 && <text class="tick" x={GUT - (phone ? 5 : 9)} y={y + (q ? 4 : -1)} text-anchor="end">{q >= 1000 ? `${num(q / 1000, q % 1000 ? 1 : 0)}k` : num(q, q % 1 ? 1 : 0)}</text>}</g>; })}
+      <line class="floor" x1={GUT - 4} x2={W} y1={base} y2={base} />
+      {now.map((v, i) => { const x = GUT + slot * (i + 0.5), y = at(v), h = base - y, r = Math.min(9, h / 2); return <path class={`bar ${i ? 'b' : 'a'}`} d={`M${x - bar / 2},${base}V${y + r}q0,${-r} ${r},${-r}H${x + bar / 2 - r}q${r},0 ${r},${r}V${base}Z`} />; })}
+      {par && <g class="parl"><line class="edge" x1={GUT - 4} x2={W} y1={py} y2={py} /><line class="par" x1={GUT - 4} x2={W} y1={py} y2={py} /><text class="tick" x={GUT - (phone ? 5 : 9)} y={Math.max(12, py - 5)} text-anchor="end">par</text><text class="tick now" x={GUT - (phone ? 5 : 9)} y={Math.max(12, py - 5) + 16} text-anchor="end">{num(line, dg)}</text></g>}
+      {bands?.map((q, i) => { if (!Number.isFinite(q.hi)) return null; const x = GUT + slot * (i + 0.5), y0 = at(q.lo), y1 = at(q.hi), d = `M${x},${y0}V${y1}M${x - 7},${y0}h14${q.hi <= max ? `M${x - 7},${y1}h14` : `M${x - 6},${y1 + 7}l6,-7l6,7`}`; return <g class="range" style={{ opacity: Math.max(0, 2 * t - 1) }}><path class="edge" d={d} /><path d={d} /></g>; })}
+      {now.map((v, i) => { const x = GUT + slot * (i + 0.5), y = at(v), fits = base - y >= z * 0.74 + 14, q = bands?.[i], up = Math.min(y, q && Number.isFinite(q.hi) && t > 0.5 ? at(q.hi) : y) - 8, near = par && up + 4 > py && up - z * 0.8 < py; return <text class={`fig ${i ? 'b' : 'a'}${fits ? ' in' : ''}`} x={x} y={fits ? base - 11 : near ? py - 7 : up} text-anchor="middle" style={{ fontSize: `${z.toFixed(1)}px` }}>{words[i]}</text>; })}
+    </svg>}</div>
+  );
 }
 
-/** One statistic: both players slide from the number in the books to the number on level. */
-export function Shift({ p, kind, m, names, v, scale }: { p: Pair; kind: Kind; m: Metric; names: [string, string]; v: Verdict; scale: Scale }) {
-  const t = useLever(), [ref, W] = useWidth<HTMLDivElement>(), dg = digits(kind, m);
-  const ev = EVIDENCE[kind][m][p.L.cfg.fmt], cs: Career[] = [p.a, p.b], target = levelPar(p, m), was = p.ref.par[m], hidden = noBalls(p, m);
-  const at = place(scale, W), x = (q: number) => at(better(kind, q, target)), off = (u: number) => (u < scale.lo ? '◂ ' : u > scale.hi ? ' ▸' : '');
-  const H = 118, lead = v.call === 'lean' || v.call === 'clear' ? names[v.ahead === 'a' ? 0 : 1] : '';
+/** One statistic: both players side by side, from the number in the books to the number on level. */
+export function Shift({ p, kind, m, names, v }: { p: Pair; kind: Kind; m: Metric; names: [string, string]; v: Verdict }) {
+  const dg = digits(kind, m), ev = EVIDENCE[kind][m][p.L.cfg.fmt], cs: Career[] = [p.a, p.b], target = levelPar(p, m), was = p.ref.par[m], hidden = noBalls(p, m);
+  const raw = cs.map((c) => stat(c, m, 'raw')), lev = cs.map((c) => stat(c, m, 'lev')), lead = v.call === 'lean' || v.call === 'clear' ? names[v.ahead === 'a' ? 0 : 1] : '', ok = [...raw, ...lev].every(Number.isFinite);
   return (
-    <article class="shift">
+    <article class="shift" style={margin(Math.max(was, target), dg)}>
       <div class="sh-head">
         <h3>{METRIC[kind][m]}</h3><p>{UNIT[kind][m]}</p>
         <p class={`call ${v.call} ${lead ? v.ahead : ''}`}>{lead ? (v.call === 'clear' ? `Clearly ${lead}` : `Leans to ${lead}`) : CALL[v.call]}</p>
         <p class={`evid ${ev}`}>{EVID[ev][0]} <Info title={`${METRIC[kind][m]}: ${EVID[ev][0].toLowerCase()}`}>{EVID[ev][1]}{v.capped && ' The careers are more than ten years apart, so the call here is held at “leans”.'}</Info></p>
       </div>
-      <div class="sh-plot" ref={ref}>
-        {hidden ? <p class="quiet">Fewer than half of the balls one of these players faced were written down, so no strike rate is shown.</p> : W > 0 && (
-          <svg width={W} height={H} role="img" aria-label={`${METRIC[kind][m]}: ${names.map((n, i) => `${n} ${num(stat(cs[i], m, 'raw'), dg)} as played, ${num(stat(cs[i], m, 'lev'), dg)} on level`).join('; ')}`}>
-            {scaleTicks(scale, W).map((u) => <line class="grid" x1={at(u)} x2={at(u)} y1={6} y2={H - 18} />)}
-            <line class="par" x1={x(target)} x2={x(target)} y1={6} y2={H - 18} />
-            <text class="tick" x={x(target)} y={H - 4} text-anchor={x(target) < 75 ? 'start' : x(target) > W - 75 ? 'end' : 'middle'}>{`par ${num(was, dg)} → ${num(target, dg)}`}</text>
-            {cs.map((c, i) => {
-              const y = 31 + i * 47, r = stat(c, m, 'raw'), l = stat(c, m, 'lev'), now = mix(r, l, t), b = i ? v.b : v.a, k = i ? 'b' : 'a', u0 = better(kind, r, was), u1 = better(kind, l, target), u = u0 + (u1 - u0) * t, o = off(u);
-              if (!Number.isFinite(r)) return null;
-              const px = at(u), left = px < 40, right = px > W - 40;
-              return (
-                <g class={k}>
-                  <line class="lane" x1={0} x2={W} y1={y} y2={y} />
-                  {Number.isFinite(b.hi) && <rect class="band" x={Math.min(x(b.lo), x(b.hi))} width={Math.abs(x(b.hi) - x(b.lo))} y={y - 7} height={14} rx={7} style={{ opacity: 0.32 * t }} />}
-                  <line class="trail" x1={at(u0)} x2={px} y1={y} y2={y} />
-                  <circle class="ring" cx={at(u0)} cy={y} r={6} />
-                  <circle class="dot" cx={px} cy={y} r={9} />
-                  <text class="val" x={px} y={y - 15} text-anchor={left ? 'start' : right ? 'end' : 'middle'}>{o === '◂ ' ? o : ''}{num(now, dg)}{o === ' ▸' ? o : ''}</text>
-                </g>
-              );
-            })}
-          </svg>
-        )}
-      </div>
-      {!hidden && <dl class="sh-vals">{cs.map((c, i) => <div class={i ? 'b' : 'a'}><dt><Name id={cs[i].pid}>{names[i]}</Name></dt><dd><s>{num(stat(c, m, 'raw'), dg)}</s><i aria-hidden="true">→</i><b>{num(stat(c, m, 'lev'), dg)}</b></dd></div>)}</dl>}
+      {hidden ? <p class="quiet">Fewer than half of the balls one of these players faced were written down, so no strike rate is shown.</p> : !ok ? <p class="quiet">One of these players has no figure here.</p>
+        : <Bars was={raw} own={lev} par={[was, target]} bands={v.call === 'none' ? undefined : [v.a, v.b]} dg={dg} label={`${METRIC[kind][m]}: ${names.map((n, i) => `${n} ${num(raw[i], dg)} as played, ${num(lev[i], dg)} on level`).join('; ')}. Par ${num(was, dg)} as played, ${num(target, dg)} on level.`} />}
+      {!hidden && <div class="sh-foot"><dl class="sh-vals">{cs.map((c, i) => <div class={i ? 'b' : 'a'}><dt><Name id={c.pid}>{names[i]}</Name></dt><dd>{num(raw[i], dg)} <span class="lg">as played</span><span class="sm">raw</span></dd></div>)}</dl><p class="pars">par {num(was, dg)} → {num(target, dg)}</p></div>}
     </article>
   );
 }
 
-/** How much of it there was: runs or wickets, both players on one scale that starts at nothing. */
+/** How much of it there was: runs or wickets, on the same terms. Nothing here has a par. */
 export function Haul({ p, kind, names }: { p: Pair; kind: Kind; names: [string, string] }) {
   const t = useLever(), cs: Career[] = [p.a, p.b], all = cs.map((c) => careerTotal(c.pid, p.L.cfg.fmt, kind));
-  const q = cs.map((c, i) => { const [raw, lev] = c.kind === 'bat' ? [c.raw.runs, c.lev.runs] : [c.raw.wkts, c.lev.wkts]; return { raw, lev, matches: c.raw.matches, all: all[i] }; }), top = Math.max(...q.flatMap((x) => [x.raw, x.lev]), 1), [Made] = MADE[kind];
+  const q = cs.map((c, i) => { const [raw, lev] = c.kind === 'bat' ? [c.raw.runs, c.lev.runs] : [c.raw.wkts, c.lev.wkts]; return { raw, lev, matches: c.raw.matches, all: all[i] }; }), [Made] = MADE[kind];
   return (
-    <article class="shift haul">
+    <article class="shift haul" style={margin(Math.max(...q.flatMap((x) => [x.raw, x.lev])), -1)}>
       <div class="sh-head"><h3>{Made}</h3><p>in all <Info title={`${Made} on level`}>{INFO.haul[kind]}</Info></p>{q.some((x) => x.all !== x.raw) && <p>counted here, of {int(q[0].all)} and {int(q[1].all)} in full careers</p>}</div>
-      <div class="sh-plot"><ul>{q.map((x, i) => <li class={i ? 'b' : 'a'}><i style={`--f:${(mix(x.raw, x.lev, t) / top).toFixed(4)}`} /><b>{int(mix(x.raw, x.lev, t))}</b><span>{num(mix(x.raw, x.lev, t) / x.matches, 1)} a match</span></li>)}</ul></div>
-      <dl class="sh-vals">{q.map((x, i) => <div class={i ? 'b' : 'a'}><dt><Name id={cs[i].pid}>{names[i]}</Name></dt><dd><s>{int(x.raw)}</s><i aria-hidden="true">→</i><b>{int(x.lev)}</b></dd></div>)}</dl>
+      <Bars was={q.map((x) => x.raw)} own={q.map((x) => x.lev)} dg={-1} label={`${Made}: ${q.map((x, i) => `${names[i]} ${int(x.raw)} as played, ${int(x.lev)} on level`).join('; ')}`} />
+      <div class="sh-foot"><dl class="sh-vals">{q.map((x, i) => <div class={i ? 'b' : 'a'}><dt><Name id={cs[i].pid}>{names[i]}</Name></dt><dd>{int(x.raw)} <span class="lg">as played</span><span class="sm">raw</span></dd></div>)}</dl><p class="pars">{q.map((x) => num(mix(x.raw, x.lev, t) / x.matches, 1)).join(' v ')} a match</p></div>
     </article>
   );
 }
@@ -119,13 +101,12 @@ export function River({ p, kind, m, names }: { p: Pair; kind: Kind; m: Metric; n
   const river = useMemo(() => { const o: [number, number][] = []; for (let y = y0; y <= y1; y++) { const q = L.matches[y - 1877] ? parOf(L, kind, m, y) : NaN; o.push([y, q]); } return o; }, [p, m, y0, y1]);
   const target = parOf(L, kind, m, Y), usual = p.ref.par[m], H = W < 600 ? 260 : 350, pl = 40, pr = 14, pt = 34, pb = 30;
   const all = series.flat().flatMap((q) => [q.raw, q.lev]).sort((a, b) => a - b), top = Math.max(1.15 * Math.max(...river.map((q) => q[1] || 0)), all[Math.floor(all.length * 0.96)] ?? 1) * 1.06;
-  const floor = kind === 'bat' && m === 'avg' ? 0 : Math.min(...all, ...river.map((q) => q[1]).filter(Number.isFinite)) * 0.9;
   const x = (y: number) => pl + ((y - y0) / Math.max(1, y1 - y0)) * (W - pl - pr), low = kind === 'bowl';
-  const yy = (q: number) => { const u = Math.min(1, Math.max(0, (q - floor) / (top - floor))); return pt + (low ? u : 1 - u) * (H - pt - pb); };
+  const yy = (q: number) => pt + (1 - Math.min(1, Math.max(0, q / top))) * (H - pt - pb);
   let pen = false, d = '';
   for (const [y, q] of river) { if (!Number.isFinite(q)) { pen = false; continue; } d += `${pen ? 'L' : 'M'}${x(y).toFixed(1)},${yy(mix(q, target, t)).toFixed(1)}`; pen = true; }
   // one shape for each unbroken run of years, so the war years stay empty
-  const foot = low ? pt : H - pb, water = d.split('M').filter(Boolean).map((run) => { const q = run.split('L'); return `M${run}L${q.at(-1)!.split(',')[0]},${foot}L${q[0].split(',')[0]},${foot}Z`; }).join('');
+  const foot = H - pb, water = d.split('M').filter(Boolean).map((run) => { const q = run.split('L'); return `M${run}L${q.at(-1)!.split(',')[0]},${foot}L${q[0].split(',')[0]},${foot}Z`; }).join('');
   let was = ''; pen = false;
   for (const [y, q] of river) { if (!Number.isFinite(q)) { pen = false; continue; } was += `${pen ? 'L' : 'M'}${x(y).toFixed(1)},${yy(q).toFixed(1)}`; pen = true; }
   const spots = series.map((s) => s.map((q) => ({ ...q, now: mix(q.raw, q.lev, t) })));
@@ -135,19 +116,19 @@ export function River({ p, kind, m, names }: { p: Pair; kind: Kind; m: Metric; n
     <div class="river" ref={ref}>
       {W > 0 && (
         <svg width={W} height={H} role="img" aria-label={`Yearly ${METRIC[kind][m].toLowerCase()} of ${names[0]} and ${names[1]} against par, ${y0} to ${y1}`} onPointerMove={pick} onPointerDown={pick} onPointerLeave={() => setHot(null)}>
-          <defs><linearGradient id="deep" x1="0" x2="0" y1={low ? 1 : 0} y2={low ? 0 : 1}><stop offset="0" class="g0" /><stop offset="1" class="g1" /></linearGradient></defs>
-          {ticks(floor, top, 4).map((q) => <g><line class="grid" x1={pl} x2={W - pr} y1={yy(q)} y2={yy(q)} /><text class="tick" x={pl - 8} y={yy(q) + 4} text-anchor="end">{num(q, q % 1 ? 1 : 0)}</text></g>)}
+          <defs><linearGradient id="deep" x1="0" x2="0" y1="0" y2="1"><stop offset="0" class="g0" /><stop offset="1" class="g1" /></linearGradient></defs>
+          {ticks(0, top, 4).map((q) => <g><line class="grid" x1={pl} x2={W - pr} y1={yy(q)} y2={yy(q)} /><text class="tick" x={pl - 8} y={yy(q) + 4} text-anchor="end">{num(q, q % 1 ? 1 : 0)}</text></g>)}
           {ticks(y0, y1, Math.max(2, Math.floor(W / 150))).filter((q) => q % 1 === 0).map((q) => <text class="tick" x={x(q)} y={H - 8} text-anchor={x(q) < pl + 16 ? 'start' : x(q) > W - 24 ? 'end' : 'middle'}>{q}</text>)}
           <path class="water" d={water} fill="url(#deep)" />
           <path class="was" d={was} style={{ opacity: t * 0.75 }} /><path class="surface glow" d={d} /><path class="surface" d={d} />
           {t < 0.98 && <g style={{ opacity: 1 - t }}><line class="usual" x1={pl} x2={W - pr} y1={yy(usual)} y2={yy(usual)} /></g>}
           <line class="flag" x1={x(Y)} x2={x(Y)} y1={pt - 8} y2={H - pb} /><text class="flag-t" x={x(Y)} y={pt - 14} text-anchor={x(Y) > W - 90 ? 'end' : x(Y) < 90 ? 'start' : 'middle'}>{`level year ${Y}`}</text>
-          {spots.map((s, i) => <g class={i ? 'b' : 'a'}>{s.map((q) => <line class="stem" x1={x(q.y) + (i ? 2 : -2)} x2={x(q.y) + (i ? 2 : -2)} y1={yy(mix(q.from, q.to, t))} y2={yy(q.now)} />)}{s.map((q) => (q.now > top ? <path class="dot over" d={`M${x(q.y) + (i ? 2 : -2)},${low ? H - pb + 1 : pt - 1}l-5,${low ? -8 : 8}h10z`} /> : <circle class="dot" cx={x(q.y) + (i ? 2 : -2)} cy={yy(q.now)} r={Math.min(9, 2 + Math.sqrt(q.n) * 1.15)} />))}</g>)}
+          {spots.map((s, i) => <g class={i ? 'b' : 'a'}>{s.map((q) => <line class="stem" x1={x(q.y) + (i ? 2 : -2)} x2={x(q.y) + (i ? 2 : -2)} y1={yy(mix(q.from, q.to, t))} y2={yy(q.now)} />)}{s.map((q) => (q.now > top ? <path class="dot over" d={`M${x(q.y) + (i ? 2 : -2)},${pt - 1}l-5,8h10z`} /> : <circle class="dot" cx={x(q.y) + (i ? 2 : -2)} cy={yy(q.now)} r={Math.min(9, 2 + Math.sqrt(q.n) * 1.15)} />))}</g>)}
           {hot !== null && <line class="hair" x1={x(hot)} x2={x(hot)} y1={pt} y2={H - pb} />}
         </svg>
       )}
       <p class="read" aria-live="polite">
-        {say && (say[0] || say[1]) ? <><b>{hot}</b>{say.map((q, i) => q && <span class={i ? 'b' : 'a'}>{names[i]} {num(q.raw, dg)} against a par of {num(q.from, dg)}; {num(q.lev, dg)} on level</span>)}</> : <><span class="a">{names[0]}</span><span class="b">{names[1]}</span><span class="w">par each year</span>{t < 0.98 && <span class="w dots">par over {p.ref.years}: {num(usual, dg)}</span>}<i>Bigger dots mean more cricket that year. Point at or tap a year for its numbers.</i></>}
+        {say && (say[0] || say[1]) ? <><b>{hot}</b>{say.map((q, i) => q && <span class={i ? 'b' : 'a'}>{names[i]} {num(q.raw, dg)} against a par of {num(q.from, dg)}; {num(q.lev, dg)} on level</span>)}</> : <><span class="a">{names[0]}</span><span class="b">{names[1]}</span><span class="w">par each year</span>{t < 0.98 && <span class="w dots">par over {p.ref.years}: {num(usual, dg)}</span>}<i>{low ? 'Lower is better. ' : ''}Bigger dots mean more cricket that year. Point at or tap a year for its numbers.</i></>}
       </p>
     </div>
   );
@@ -196,7 +177,7 @@ export function alternatives(c: Config, kind: Kind): Alt[] {
   return o;
 }
 /** Does the answer survive if one assumption changes? */
-export function Stress({ p, kind, m, names, scale, onUse }: { p: Pair; kind: Kind; m: Metric; names: [string, string]; scale: Scale; onUse: (c: Config) => void }) {
+export function Stress({ p, kind, m, names, onUse }: { p: Pair; kind: Kind; m: Metric; names: [string, string]; onUse: (c: Config) => void }) {
   const { a, b, cfg } = getState(), key = pairKey(cfg, kind, a, b), [ref, W] = useWidth<HTMLDivElement>(), low = kind === 'bowl', dg = digits(kind, m);
   const [rows, setRows] = useState<{ alt: Alt; x: number; y: number }[]>([]);
   const alts = useMemo(() => alternatives(cfg, kind), [key]);
@@ -212,16 +193,16 @@ export function Stress({ p, kind, m, names, scale, onUse }: { p: Pair; kind: Kin
     const id = setTimeout(() => go(0), 250);
     return () => { live = false; clearTimeout(id); };
   }, [key, m]);
-  const base = { x: stat(p.a, m, 'lev'), y: stat(p.b, m, 'lev') }, target = levelPar(p, m), w = Math.max(60, W), at = place(scale, w), px = (v: number) => at(better(kind, v, target));
+  const base = { x: stat(p.a, m, 'lev'), y: stat(p.b, m, 'lev') }, target = levelPar(p, m), w = Math.max(60, W), most = Math.max(base.x, base.y, target, ...rows.flatMap((q) => [q.x, q.y]).filter(Number.isFinite)) * 1.04, px = (v: number) => 6 + (Math.min(v, most) / most) * (w - 14), marks = ticks(0, most, Math.max(3, Math.min(8, Math.floor(w / 58))));
   const leads = (r: { x: number; y: number }) => (low ? r.x < r.y : r.x > r.y), flips = rows.filter((r) => leads(r) !== leads(base)).length, done = rows.length === alts.length;
-  const line = (r: { x: number; y: number }) => <svg width={w} height="26" aria-hidden="true">{scaleTicks(scale, w).map((u) => <line class="grid" x1={at(u)} x2={at(u)} y1="0" y2="26" />)}<line class="lane" x1="0" x2={w} y1="13" y2="13" /><line class="tk a" x1={px(base.x)} x2={px(base.x)} y1="2" y2="24" /><line class="tk b" x1={px(base.y)} x2={px(base.y)} y1="2" y2="24" /><circle class="a dot" cx={px(r.x)} cy="13" r="6" /><circle class="b dot" cx={px(r.y)} cy="13" r="6" /></svg>;
+  const line = (r: { x: number; y: number }) => <svg width={w} height="26" aria-hidden="true">{marks.map((u) => <line class="grid" x1={px(u)} x2={px(u)} y1="0" y2="26" />)}<line class="lane" x1="0" x2={w} y1="13" y2="13" /><line class="par" x1={px(target)} x2={px(target)} y1="0" y2="26" /><line class="tk a" x1={px(base.x)} x2={px(base.x)} y1="2" y2="24" /><line class="tk b" x1={px(base.y)} x2={px(base.y)} y1="2" y2="24" /><circle class="a dot" cx={px(r.x)} cy="13" r="6" /><circle class="b dot" cx={px(r.y)} cy="13" r="6" /></svg>;
   return (
     <div class="stress" data-wait={done ? undefined : ''}>
       <p class="lede">{!done ? 'Working through the alternatives.' : flips === 0 ? `Whoever leads, leads under all ${alts.length} alternatives.` : `The order flips under ${flips} of ${alts.length} alternatives.`}</p>
       <div class="st-row head"><span>Change one assumption</span><div ref={ref} /><span class="n a">{names[0]}</span><span class="n b">{names[1]}</span><span /></div>
       <div class="st-row base"><span>Your settings</span>{W > 0 && line(base)}<span class="n">{num(base.x, dg)}</span><span class="n">{num(base.y, dg)}</span><span /></div>
       {rows.map((r) => <div class={`st-row${leads(r) !== leads(base) ? ' flip' : ''}`}><span>{r.alt.label}{leads(r) !== leads(base) && <em>order flips</em>}</span>{W > 0 && line(r)}<span class="n">{num(r.x, dg)}</span><span class="n">{num(r.y, dg)}</span><button type="button" class="mini" onClick={() => onUse(r.alt.cfg)} aria-label={`Use this setting: ${r.alt.label}`}>use</button></div>)}
-      <div class="st-row st-axis"><span />{W > 0 && <Axis scale={scale} W={w} />}<span /><span /><span /></div>
+      <div class="st-row st-axis"><span />{W > 0 && <svg class="axis" width={w} height="42" role="img" aria-label={`Scale from zero, with par at ${num(target, dg)}`}><line class="lane" x1="0" x2={w} y1="1" y2="1" />{marks.map((u) => <text class="tick" x={px(u)} y="18" text-anchor={u ? (px(u) > w - 24 ? 'end' : 'middle') : 'start'}>{num(u, u % 1 ? 1 : 0)}</text>)}<text class="tick zero" x={px(target)} y="38" text-anchor={px(target) > w - 40 ? 'end' : 'middle'}>par {num(target, dg)}</text></svg>}<span /><span /><span /></div>
     </div>
   );
 }

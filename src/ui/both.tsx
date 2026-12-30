@@ -5,7 +5,7 @@ import { FMT_NAMES } from '../core/data.ts';
 import type { Verdict } from '../core/compare.ts';
 import { D, metricsOf, pair, playIntro, set, setCfg, useLever, useStore, verdicts, type Kind, type Pair } from './store.ts';
 import { EndCard } from './cards.tsx';
-import { Haul, Shift, ShiftAxis, levelPar, mix, scaleOf, ticks } from './charts.tsx';
+import { Haul, Shift, levelPar, mix, ticks } from './charts.tsx';
 import { Big, Dock, ParNote, ParYears, Swap } from './arena.tsx';
 import { Info, Next, Panel, Picker, Seg, useWidth } from './kit.tsx';
 import { INFO, code, describe, int, num, shortNames, signed } from './words.ts';
@@ -44,7 +44,6 @@ function Plane({ bat, bowl, names }: { bat: Pair; bowl: Pair; names: [string, st
 }
 export function Both() {
   const { minimal, cfg, a, b } = useStore(), names = shortNames(a, b), bat = pair(cfg, 'bat', a, b), bowl = pair(cfg, 'bowl', a, b), off = describe(cfg), [more, setMore] = useState(false);
-  const scale = scaleOf([['bat', bat, verdicts(cfg, 'bat', a, b)], ['bowl', bowl, verdicts(cfg, 'bowl', a, b)]]);
   const vb = verdicts(cfg, 'bat', a, b), vw = verdicts(cfg, 'bowl', a, b), any = !!(bat || bowl);
   useLayoutEffect(() => { if (any) playIntro(); }, [any]);
   const gap = (i: 0 | 1, w: 'raw' | 'lev') => (bat && bowl ? (i ? bat.b : bat.a)[w].avg - (i ? bowl.b : bowl.a)[w].avg : NaN), draw = !!(bat && bowl && [bowl.a, bowl.b].every((c) => c.raw.matches && Number.isFinite(c.raw.avg)) && [bat.a, bat.b].every((c) => Number.isFinite(c.raw.avg)));
@@ -82,10 +81,8 @@ export function Both() {
         {([['bat', bat, vb], ['bowl', bowl, vw]] as const).map(([k, p, v], i) => p && v && (
           <Panel k={`0${i + 2} ${k === 'bat' ? 'With the bat' : 'With the ball'}`} title={k === 'bat' ? 'Batting, from the books to the level' : 'Bowling, from the books to the level'}
             tools={<button type="button" class="ghost" onClick={() => set({ view: 'compare', kind: k, metric: 'avg' }, 'push')}>Full {JOB[k][1]} view</button>}
-            guide="Batting and bowling share one scale: how far a figure sits from par, in per cent. Right is always better. The numbers beside the dots are the real figures. The hollow ring is the record books, read against par over the years played. The solid dot is the same record on level, read against par in the level year. An arrow beside a number means it lies off the scale. The pale bar is where the levelled figure could plausibly sit. The full view adds the yearly river, the stress test, the working and the Excel file.">
-            {metricsOf(k).filter((_, j) => more || j < 2).map((m) => <Shift p={p} kind={k} m={m} names={names} v={v[m]} scale={scale} />)}
-            <ShiftAxis scale={scale} />
-            {k === 'bowl' && !minimal && <Haul p={p} kind={k} names={names} />}
+            guide="One chart for each statistic, with the two players side by side. Every bar starts at zero and each statistic has its own scale. The dashed line is par: over the years they played while “As played” is on, and in the level year on level. The thin bracket at the top of a bar is where the levelled figure could plausibly sit; an arrow means it runs off the scale. For bowling, a shorter bar is better. The full view adds the yearly river, the stress test, the working and the Excel file.">
+            {(() => { const ms = metricsOf(k).filter((_, j) => more || j < 2), haul = !minimal; return <div class={`cols n${ms.length + (haul ? 1 : 0)}`}>{ms.map((m) => <Shift p={p} kind={k} m={m} names={names} v={v[m]} />)}{haul && <Haul p={p} kind={k} names={names} />}</div>; })()}
             <ParNote p={p} />
             {k === 'bowl' && <button type="button" class="ghost more" aria-expanded={more} onClick={() => setMore(!more)}>{more ? 'Hide bowling strike rate' : 'Show bowling strike rate'}</button>}
           </Panel>))}
