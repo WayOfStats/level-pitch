@@ -6,7 +6,7 @@ import { enough, verdict, type Metric } from '../core/compare.ts';
 import { levelYears, type Levels } from '../core/levels.ts';
 import { FAB, FOURS } from '../core/fours.ts';
 import { D, find, levelsFor, once, slugOf, type Kind } from './store.ts';
-import { better, parOf } from './charts.tsx';
+import { better, parOf, ticks } from './charts.tsx';
 import { code, digits, int, num, stat, surname } from './words.ts';
 import { artOf, creditOf } from './art.ts';
 
@@ -19,14 +19,11 @@ export const W = 1080, H = 1350;
 interface Figure { m: Metric; raw: number; lev: number; u: number; par: number; lead: boolean; ok: boolean }
 interface Year { y: number; u: number; thin: boolean }
 interface Cell { c: Career | null; pid: number; head: string; figs: Figure[]; vol: string; volUnit: string; count: string; note: string; years: Year[]; gap: string; level: number }
-interface Row { kind: Kind; fmt: Fmt; label: string; cells: Cell[]; tight: boolean }
+interface Row { kind: Kind; fmt: Fmt; label: string; cells: Cell[]; close: Record<Metric, boolean> }
 export interface Model { rows: Row[]; levels: number[]; one: boolean; gone: string[] }
 
 const HEAD: Record<Kind, Metric[]> = { bat: ['avg', 'sr'], bowl: ['avg', 'econ'] };
 const TAG: Record<Kind, Record<Metric, string>> = { bat: { avg: 'average', sr: 'strike rate', econ: '' }, bowl: { avg: 'average', econ: 'economy', sr: 'strike rate' } };
-const SHORT: Record<Metric, string> = { avg: 'avg', sr: 's/r', econ: 'econ' };
-/** A bar half this far from par is half as tall at least, so that a gap of a per cent or two never looks like a landslide. */
-const LEAST: Record<Metric, number> = { avg: 0.25, sr: 0.12, econ: 0.12 };
 
 const levelsOf = (cfg: Config, fmt: Fmt): Levels => { const c = { ...cfg, fmt, sameLength: false }, ys = levelYears(levelsFor(c)); if (!ys.includes(c.level)) c.level = ys.reduce((b, y) => (Math.abs(y - c.level) < Math.abs(b - c.level) ? y : b)); return levelsFor(c); };
 const range = ([a, b]: [number, number]) => (a === b ? `${a}` : `${a}–${b}`);
@@ -42,7 +39,7 @@ function blank(c: Career, fmt: Fmt): string {
 export function model({ ids, fmts, show, cfg }: Spec): Model {
   return once(`card${JSON.stringify(cfg)}${ids}|${fmts}|${show}`, () => {
     const kinds: Kind[] = show === 'both' ? ['bat', 'bowl'] : [show], one = ids.length === 1, rows: Row[] = [], levels = new Set<number>(), gone: string[] = [];
-    const make = (kind: Kind, fmt: Fmt): { cells: Cell[]; tight: boolean } | null => {
+    const make = (kind: Kind, fmt: Fmt): { cells: Cell[]; close: Record<Metric, boolean> } | null => {
       const L = levelsOf(cfg, fmt), cs = ids.map((p) => career(D, L, p, kind)), here = cs.filter((c) => c !== null);
       if (!here.length) { gone.push(`${FMT_NAMES[fmt]} ${kind === 'bat' ? 'batting' : 'bowling'}`); return null; }
       levels.add(L.cfg.level);
@@ -62,17 +59,23 @@ export function model({ ids, fmts, show, cfg }: Spec): Model {
         const unit = kind === 'bat' ? 'run' : ids.length > 2 ? 'wkt' : 'wicket';
         return { c, pid, head, figs, vol: int(made), volUnit: `${unit}${made === 1 ? '' : 's'}`, count: `${int(c.raw.matches)} ${FMT_NAMES[fmt]}${c.raw.matches === 1 ? '' : 's'}`, note: thin ? 'too few for a fair average' : '', years, gap: blank(c, fmt), level };
       });
-      return { cells, tight: HEAD[kind].some((m) => able(m).length > 1) && HEAD[kind].every((m) => best[m] < 0) };
+      return { cells, close: Object.fromEntries(HEAD[kind].map((m) => [m, able(m).length > 1 && best[m] < 0])) as Record<Metric, boolean> };
     };
     if (one) for (const k of kinds) {
       const cells = fmts.flatMap((f) => make(k, f)?.cells ?? []);
-      if (cells.length) rows.push({ kind: k, fmt: fmts[0], label: k === 'bat' ? 'Batting' : 'Bowling', cells, tight: false });
+      if (cells.length) rows.push({ kind: k, fmt: fmts[0], label: k === 'bat' ? 'Batting' : 'Bowling', cells, close: { avg: false, sr: false, econ: false } });
     } else for (const f of fmts) for (const k of kinds) { const x = make(k, f); if (x) rows.push({ kind: k, fmt: f, label: `${FMT_NAMES[f]} ${k === 'bat' ? 'batting' : 'bowling'}`, ...x }); }
     return { rows, one, gone, levels: [...levels] };
   });
 }
 /** The first and last year a player took the field in the formats on the card. */
 const spanOf = (m: Model, pid: number): string => { const s = m.rows.flatMap((r) => r.cells).flatMap((x) => (x.pid === pid && x.c ? [x.c.span] : [])); return s.length ? range([Math.min(...s.map((x) => x[0])), Math.max(...s.map((x) => x[1]))]) : ''; };
+/** Career totals, one line for each format: "9,230 runs · 123 Tests". */
+const totalsOf = (m: Model, pid: number): { head: string; made: [string, string][]; count: string }[] => {
+  const out = new Map<string, { head: string; made: [string, string][]; count: string }>();
+  for (const x of m.rows.flatMap((r) => r.cells)) if (x.pid === pid) { const z = out.get(x.head) ?? { head: x.head, made: [], count: '' }; if (x.vol) { z.made.push([x.vol, x.volUnit]); z.count = x.count; } out.set(x.head, z); }
+  return [...out.values()];
+};
 /** One slide for each format, for those who post a set. */
 export const slides = (s: Spec): Spec[] => { const f = s.fmts.filter((x) => model({ ...s, fmts: [x] }).rows.length); return f.length > 1 ? f.map((x, i) => ({ ...s, fmts: [x], part: [i + 1, f.length] })) : []; };
 
@@ -160,8 +163,8 @@ export async function paint(canvas: HTMLCanvasElement, spec: Spec, scale: number
   const sky = g.createLinearGradient(0, 0, W * 0.25, H); sky.addColorStop(0, look.bg[0]); sky.addColorStop(0.45, look.bg[1]); sky.addColorStop(1, look.bg[2]); g.fillStyle = sky; g.fillRect(0, 0, W, H);
 
   // how the height is shared out
-  const portrait = single ? 380 : R <= 1 ? [0, 0, 350, 320, 268][N] : R === 2 ? [0, 0, 320, 292, 244][N] : R === 3 ? [0, 0, 268, 248, 218][N] : R === 4 ? 196 : 150;
-  const top = 166, foot = 134, names = single ? 0 : R > 4 ? 80 : 92, gutter = single ? 0 : 104, col = (inner - gutter) / N, y1 = top + portrait, mid = (i: number) => (single ? M + 210 : M + gutter + col * (i + 0.5));
+  const portrait = single ? 380 : R <= 1 ? [0, 0, 312, 300, 262][N] : R === 2 ? [0, 0, 320, 292, 244][N] : R === 3 ? [0, 0, 268, 248, 218][N] : R === 4 ? 196 : 150;
+  const top = 166, foot = 134, sums = spec.ids.map((p) => totalsOf(m, p)), deep = Math.max(...sums.map((x) => x.length)), sz = single ? 24 : R > 4 ? 16 : tall ? 20 : 18, sg = sz * 1.3, names = single ? 0 : (R > 4 ? 82 : 97) + deep * sg, col = inner / N, y1 = top + portrait, mid = (i: number) => (single ? M + 210 : M + col * (i + 0.5));
   for (let i = 0; i < N; i++) halo(mid(i), top + portrait * 0.52, Math.max(portrait * 1.15, col * 0.9), C(i), look.glow);
 
   // header
@@ -169,6 +172,12 @@ export async function paint(canvas: HTMLCanvasElement, spec: Spec, scale: number
   { const s = `ERA-ADJUSTED TO ${at4}`; g.font = `500 17px ${MONO}`; g.letterSpacing = '1.5px'; const w = g.measureText(s).width + 34; g.letterSpacing = '0px'; round(W - M - w, 37, w, 38, 19); g.strokeStyle = look.edge; g.lineWidth = 1.5; g.fillStyle = look.panel; g.fill(); g.stroke(); text(s, W - M - w / 2 + 1, 62, `500 17px ${MONO}`, ink, 'center', 560, '1.5px'); }
   text(single ? 'One career, era by era' : titleOf(spec.ids, spec.show), M - 2, 124, `500 ${single ? 44 : 54}px ${BIG}`, ink, 'left', inner);
   text(subOf(spec, m), M, 156, `italic 400 25px ${SERIF}`, dim, 'left', inner);
+
+  const totals = (i: number, x: number, y: number, max: number, align: 'left' | 'center') => sums[i].forEach((t, k) => {
+    const A = `600 ${sz}px ${SANS}`, B = `400 ${sz}px ${SANS}`, bits: [string, string, string][] = t.count ? [...t.made.flatMap(([n, u]): [string, string, string][] => [[`${n} `, A, css(C(i))], [u, B, dim], ['  ·  ', B, dim]]), [t.count, B, dim]] : [[`no ${t.head}s`, B, dim]];
+    g.letterSpacing = '0px'; const wd = bits.map(([s, f]) => { g.font = `${f}, sans-serif`; return g.measureText(s).width; }), all = wd.reduce((p, q) => p + q, 0), f = Math.min(1, max / all); let at = align === 'left' ? x : x - (all * f) / 2;
+    bits.forEach(([s, ft, fill], j) => { text(s, at, y + k * sg, ft.replace(/[\d.]+px/, `${sz * f}px`), fill); at += wd[j] * f; });
+  });
 
   // portraits: each ray behind a head is one innings
   const lead = m.rows[0]?.cells ?? [];
@@ -201,11 +210,12 @@ export async function paint(canvas: HTMLCanvasElement, spec: Spec, scale: number
     const pl = D.players[spec.ids[i]], yrs = spanOf(m, pl.id), s = pl.name.endsWith(' Khan') ? pl.name : surname(pl.id), first = s === pl.name ? '' : pl.name.replace(s, '').trim();
     if (single) {
       const x = M + 448, w = W - M - x;
-      text(first || ' ', x, top + 140, `400 34px ${SANS}`, dim, 'left', w); text(s, x - 3, top + 222, `600 88px ${BIG}`, css(c), 'left', w); text(`${D.teams[pl.team]}  ${yrs}`, x, top + 270, `400 24px ${MONO}`, ink, 'left', w);
-      text('Each ray behind the head is one innings.', x, top + 312, `400 20px ${SANS}`, dim, 'left', w);
+      text(first || ' ', x, top + 92, `400 34px ${SANS}`, dim, 'left', w); text(s, x - 3, top + 174, `600 88px ${BIG}`, css(c), 'left', w); text(`${D.teams[pl.team]}  ${yrs}`, x, top + 222, `400 24px ${MONO}`, ink, 'left', w);
+      totals(i, x, top + 264, w, 'left');
+      text('Each ray behind the head is one innings.', x, top + 374, `400 18px ${SANS}`, dim, 'left', w);
     } else {
       const k = R > 4 ? 0.88 : 1;
-      text(first || ' ', cx, y1 + 26 * k, `400 ${19 * k}px ${SANS}`, dim, 'center', col - 14); text(s, cx, y1 + 59 * k, `600 ${36 * k}px ${BIG}`, css(c), 'center', col - 14); text(`${code(D.teams[pl.team])} ${yrs}`, cx, y1 + 82 * k, `400 ${17 * k}px ${MONO}`, ink, 'center', col - 14);
+      text(first || ' ', cx, y1 + 26 * k, `400 ${19 * k}px ${SANS}`, dim, 'center', col - 14); text(s, cx, y1 + 59 * k, `600 ${36 * k}px ${BIG}`, css(c), 'center', col - 14); text(`${code(D.teams[pl.team])} ${yrs}`, cx, y1 + 82 * k, `400 ${17 * k}px ${MONO}`, ink, 'center', col - 14); totals(i, cx, y1 + 82 * k + sg + (tall ? 4 : R > 4 ? 1 : 4), col - 16, 'center');
     }
   }
 
@@ -222,79 +232,95 @@ export async function paint(canvas: HTMLCanvasElement, spec: Spec, scale: number
     });
   }
 
-  // the figures: every panel has its own par line, with room above it and below it
-  const box = keyY + 14, room = H - foot - box, gap = R > 4 ? 7 : 10, sky2 = tall ? (single ? 190 : 214) : 0, h = Math.min(single ? 430 : 480, (room - sky2 - gap * (tall ? 1 : R - 1)) / Math.max(1, R)), spare = Math.max(0, room - sky2 - h * R - gap * (tall ? 1 : R - 1));
+  // the figures: one chart for each statistic, everyone side by side, every bar from zero, par as a line through them
+  const box = keyY + 14, room = H - foot - box, gap = R > 4 ? 7 : 10, sky2 = tall ? (single ? 200 : 226) : 0, h = Math.min(single ? 430 : 480, (room - sky2 - gap * (tall ? 1 : R - 1)) / Math.max(1, R)), spare = Math.max(0, room - sky2 - h * R - gap * (tall ? 1 : R - 1));
   let y = box;
-  const small = h < 150, one = h < 260, bar = small ? 15 : one ? 22 : 30;
+  const small = h < 150, one = h < 260, short = h < 200 && !single, axis = small ? 64 : one ? 74 : 80;
+  const dash = (a: number, b: number, py: number) => {
+    // a dark edge under the dashes keeps the line readable where it crosses a bar
+    g.setLineDash([]); g.strokeStyle = look.dark ? 'rgba(18,13,34,.62)' : 'rgba(255,255,255,.7)'; g.lineWidth = small ? 3.5 : 5; g.beginPath(); g.moveTo(a, py); g.lineTo(b, py); g.stroke();
+    g.setLineDash([8, 5]); g.strokeStyle = ink; g.lineWidth = small ? 1.6 : 2.2; g.beginPath(); g.moveTo(a, py); g.lineTo(b, py); g.stroke(); g.setLineDash([]);
+  };
+  const wrapped = (s: string, x: number, yy: number, z: number, max: number) => {
+    g.font = `italic 400 ${z}px ${SERIF}, sans-serif`; g.letterSpacing = '0px'; const lines = ['']; for (const w of s.split(' ')) { const t = lines.at(-1) ? `${lines.at(-1)} ${w}` : w; if (g.measureText(t).width <= max) lines[lines.length - 1] = t; else lines.push(w); }
+    lines.forEach((t, k) => text(t, x, yy - (lines.length - 1 - k) * z * 1.05, `italic 400 ${z}px ${SERIF}`, dim, 'center', max));
+  };
   for (const row of m.rows) {
     round(M, y, inner, h, small ? 16 : 24); g.fillStyle = look.panel; g.fill(); g.strokeStyle = look.edge; g.lineWidth = 1; g.stroke();
-    const cells = row.cells, left = single ? 0 : gutter, w = (inner - left) / cells.length, low = row.kind === 'bowl';
-    // title strip
-    const side = h < 200 && !single, strip = side ? 6 : small ? 22 : one ? 32 : 40, ty = y + strip - (small ? 5 : 8);
-    if (side) {
-      const [a, b] = row.label.toUpperCase().split(' '); text(a, M + 14, y + 20, `500 14px ${MONO}`, ink, 'left', left - 20, '1px'); text(b, M + 14, y + 36, `500 14px ${MONO}`, ink, 'left', left - 20, '1px');
-      [row.tight ? 'too close to call' : '', low ? 'taller = better' : ''].filter(Boolean).forEach((t, k) => text(t, M + 14, y + h - 9 - 15 * k, `italic 400 15px ${SERIF}`, dim, 'left', left - 18));
-    } else {
-      const tw = text(row.label.toUpperCase(), M + 18, ty, `500 ${small ? 14 : 17}px ${MONO}`, ink, 'left', 360, '2px');
-      const say = [low ? `Taller = better (further below ${at4} par)` : '', row.tight ? 'Too close to separate statistically' : ''].filter(Boolean).join('  ·  '); if (say) text(say, M + inner - 18, ty, `italic 400 ${small ? 17 : 21}px ${SERIF}`, dim, 'right', inner - tw - 70);
-    }
-    const heads = single ? 58 : 0, nz = small ? 27 : one ? 36 : N === 4 ? 45 : 50, under = small ? 40 : one ? 60 : 94, z0 = y + strip + heads + nz + (small ? 3 : 10), z1 = y + h - under, Z = z1 - z0;
-    // each statistic has one scale across the panel; the room is split so that the deepest bar below par clears the text under it
-    const reach = (k: Metric) => { const u = cells.flatMap((c) => c.figs.filter((f) => f.ok && f.m === k).map((f) => f.u)); return { up: Math.max(LEAST[k], ...u), dn: Math.max(0, ...u.map((x) => -x)) }; };
-    const rs = Object.fromEntries(HEAD[row.kind].map((k) => [k, reach(k)])) as Record<Metric, { up: number; dn: number }>, share = Math.min(0.62, Math.max(0, ...Object.values(rs).map((r) => r.dn / (r.up + r.dn)))), below = share ? Math.max(share * Z, small ? 14 : 24) : small ? 2 : 6, above = Z - below, py = z0 + above;
-    const px = Object.fromEntries(Object.entries(rs).map(([k, r]) => [k, Math.min(above / r.up, r.dn ? below / r.dn : Infinity)])) as Record<Metric, number>;
-    const line = (a: number, b: number) => { g.setLineDash([5, 7]); g.strokeStyle = look.par; g.lineWidth = 1.6; g.beginPath(); g.moveTo(a, py); g.lineTo(b, py); g.stroke(); g.setLineDash([]); };
-    const parText = (figs: Figure[]) => figs.map((f) => `${num(f.par, digits(row.kind, f.m))} ${SHORT[f.m]}`);
-    if (!single) {
-      cells.forEach((_, i) => { if (!i) return; g.fillStyle = look.edge; g.fillRect(M + left + w * i, y + strip + 8, 1, h - strip - 18); });
-      cells.forEach((c, i) => { if (c.figs.length) line(M + left + w * i + (i ? 0 : -2), M + left + w * (i + 1) - (i === cells.length - 1 ? 14 : 0)); });
-      const ps = parText(cells.find((c) => c.figs.length)?.figs ?? []), z = small ? 14 : 17, x = M + left - 8, lift = side ? Math.max(0, y + 60 - py) : 0;
-      if (ps.length) { text(`${cells[0].level} par`, x, py + lift - (small ? 5 : 8), `600 ${z}px ${SANS}`, ink, 'right', left - 18); ps.forEach((p, k) => text(p, x, py + lift + z + (small ? 0 : 3) + k * (z + (small ? 1 : 4)), `400 ${z}px ${SANS}`, dim, 'right', left - 16)); }
-    }
-    cells.forEach((cell, i) => {
-      const c = C(single ? 0 : i), cx = M + left + w * (i + 0.5), step = Math.min(w * 0.47, 176);
-      if (single) {
-        text(cell.head, cx, y + strip + 18, `600 24px ${BIG}`, ink, 'center');
-        if (cell.figs.length) { text(`${cell.level} par: ${parText(cell.figs).join(' · ')}`, cx, y + strip + 44, `400 18px ${SANS}`, dim, 'center', w - 16); line(M + w * i + 14, M + w * (i + 1) - 14); }
-        if (i) { g.fillStyle = look.edge; g.fillRect(M + w * i, y + strip + 8, 1, h - strip - 22); }
+    const cells = row.cells, low = row.kind === 'bowl', half = inner / 2, z = small ? 14 : one ? 16 : 19, total = small ? 3 : short ? 5 : one ? 6 : 12, hd = small ? 21 : short ? 27 : one ? 30 : 42;
+    HEAD[row.kind].forEach((k, j) => {
+      const x0 = M + half * j, a = x0 + axis, b = x0 + half - (small ? 10 : 14), w = (b - a) / cells.length, dg = digits(row.kind, k), figs = cells.map((c) => c.figs.find((f) => f.m === k)), ok = figs.filter((f) => f?.ok) as Figure[], bar = Math.min(w * 0.84, small ? 90 : 132);
+      if (j) { g.fillStyle = look.edge; g.fillRect(x0, y + 14, 1, h - 28); }
+      // which statistic, and what there is to say about it
+      const hz = small ? 13.5 : one ? 16 : 18, hy = y + hd - (small ? 5 : one ? 7 : 10), label = `${single ? '' : `${FMT_NAMES[row.fmt]} `}${single || spec.show === 'both' ? (low ? 'bowling ' : 'batting ') : ''}${TAG[row.kind][k]}`;
+      const tw = text(label.toUpperCase(), x0 + 18, hy, `500 ${hz}px ${MONO}`, ink, 'left', half - 36, small ? '1px' : '1.5px'), say = [low ? 'shorter = better' : '', row.close[k] ? 'too close to separate statistically' : ''].filter(Boolean), sz = small ? 15 : one ? 18 : 20;
+      const roomy = !one && !small && say.length > 1;
+      if (roomy) text('Shorter = better. Too close to separate statistically', x0 + 18, hy + 27, `italic 400 ${sz}px ${SERIF}`, dim, 'left', half - 36);
+      else if (say.length) { const t = say.join(', '); text(t[0].toUpperCase() + t.slice(1), b, hy, `italic 400 ${sz}px ${SERIF}`, dim, 'right', half - tw - 50); }
+      // zero at the foot, the tallest bar or the par line at the top
+      const nameH = z + (small ? 2 : 5), base = y + h - total - nameH * (single ? 3 : short ? 1 : 2) - (small ? 1 : 5), crown = ok.some((f) => f.lead) ? (small ? 13 : short ? 18 : 26) : small ? 4 : 10, z0 = y + hd + (roomy ? 36 : 0) + crown, Z = base - z0, max = Math.max(...ok.flatMap((f) => [f.lev, f.par]), 1e-6), at = (v: number) => base - (v / max) * Z;
+      const par = ok[0]?.par, py = par ? at(par) : z0;
+      if (ok.length) {
+        for (const t of Z > 150 ? ticks(0, max, 4) : [0]) {
+          const ty = at(t); if (t && Math.abs(ty - py) < 9) continue; g.fillStyle = t ? look.edge : look.par; g.fillRect(a - 4, ty - (t ? 0.5 : 0), b - a + 4, t ? 1 : 1.6);
+          if (single || !t || Math.abs(ty - py) > 34) text(num(t, k === 'econ' && t % 1 ? 1 : 0), a - 11, ty + z * 0.32 - (t ? 0 : 2), `400 ${z - 1}px ${SANS}`, dim, 'right', axis - 14);
+        }
       }
-      if (!cell.figs.length) text(cell.note, cx, cell.vol ? y + h * 0.52 : y + h * (small ? 0.55 : 0.58), `italic 400 ${small ? 18 : 22}px ${SERIF}`, dim, 'center', w - 20);
-      cell.figs.forEach((f, j) => {
-        const x = cx + (j - (cell.figs.length - 1) / 2) * step, dg = digits(row.kind, f.m), base = y + h - (small ? 25 : one ? 36 : 64);
-        if (!f.ok) { text('not', x, py - 30, `italic 400 ${small ? 15 : 18}px ${SERIF}`, dim, 'center'); text('recorded', x, py - 10, `italic 400 ${small ? 15 : 18}px ${SERIF}`, dim, 'center'); return; }
-        const len = Math.max(3, Math.abs(f.u) * px[f.m]), up = f.u >= 0, hi = up ? py - len : py, q = g.createLinearGradient(0, py, 0, up ? py - len : py + len); q.addColorStop(0, css(c, up ? 0.34 : 0.75)); q.addColorStop(1, css(c, up ? 0.98 : 0.3));
-        g.save(); if (look.dark && up) { g.shadowColor = css(c, 0.7); g.shadowBlur = 16 * scale; } g.fillStyle = q; const r = Math.min(bar / 3, len / 2); g.beginPath(); g.roundRect(x - bar / 2, hi, bar, len, up ? [r, r, 0, 0] : [0, 0, r, r]); g.fill(); g.restore();
-        const ny = hi - (small ? 6 : 10), s = num(f.lev, dg), sr = small ? 7 : one || N === 4 ? 9 : 12, width = text(s, x, ny, `600 ${nz}px ${BIG}`, css(c), 'center', step - 8);
-        if (f.lead) star(x + width / 2 + sr * 0.6, ny - nz * 0.72 - sr * 0.55, sr, ink);
-        if (one) { text(`${SHORT[f.m]} (${num(f.raw, dg)})`, x, base, `400 ${small ? 15 : 18}px ${SANS}`, ink, 'center', step - 4); }
-        else { text(TAG[row.kind][f.m], x, base - 4, `400 19px ${SANS}`, dim, 'center', step - 6); text(`(${num(f.raw, dg)})`, x, base + 20, `400 20px ${SANS}`, ink, 'center', step - 6); }
+      cells.forEach((cell, i) => {
+        const f = figs[i], c = C(single ? 0 : i), x = a + w * (i + 0.5);
+        const who = single ? cell.head : surname(cell.pid), under = f?.ok ? `(${num(f.raw, dg)})` : '';
+        if (short) {
+          // little height: the name and the actual figure share a line
+          let q = z; const A = () => `600 ${q}px ${SANS}`, B = () => `400 ${q}px ${SANS}`, len = (s: string, ft: string) => { g.font = `${ft}, sans-serif`; return g.measureText(s).width; }; g.letterSpacing = '0px';
+          while (q > 10 && len(who, A()) + (under ? 5 + len(under, B()) : 0) > w - 4) q -= 0.5;
+          const l1 = len(who, A()), l2 = under ? 5 + len(under, B()) : 0, x1 = x - (l1 + l2) / 2; text(who, x1, base + nameH - 1, A(), css(c)); if (under) text(under, x1 + l1 + 5, base + nameH - 1, B(), ink);
+        } else { text(who, x, base + nameH - 1, `600 ${z}px ${SANS}`, single ? ink : css(c), 'center', w - 5); if (under) text(under, x, base + nameH * 2 - 1, `400 ${z}px ${SANS}`, ink, 'center', w - 5); }
+        if (!f || !f.ok) { wrapped(f ? 'not recorded' : short ? (cell.vol ? 'too few' : 'none') : cell.note || 'no figure', x, base - 10, small ? 14 : one ? 16 : 19, w - 8); return; }
+        const t = at(f.lev), len = Math.max(2, base - t), q = g.createLinearGradient(0, base, 0, t); q.addColorStop(0, css(c, 0.8)); q.addColorStop(1, css(c, 1));
+        g.save(); if (look.dark) { g.shadowColor = css(c, 0.5); g.shadowBlur = 14 * scale; } g.fillStyle = q; const r = Math.min(10, bar / 8, len / 2); g.beginPath(); g.roundRect(x - bar / 2, t, bar, len, [r, r, 0, 0]); g.fill(); g.restore();
+        if (single) text(`par ${num(f.par, dg)}`, x, base + nameH * 3 - 1, `400 ${z}px ${SANS}`, dim, 'center', w - 5);
       });
-      if (cell.vol) { const z = small ? 15.5 : one ? 18 : 21, yy = y + h - (small ? 8 : 12), A = `600 ${z}px ${SANS}`, B = `400 ${z}px ${SANS}`, bits: [string, string, string][] = [[`${cell.vol} `, A, css(c)], [cell.volUnit, B, dim], ['  ·  ', B, dim], [cell.count, B, dim]]; const wd = bits.map(([s, f]) => { g.font = `${f}, sans-serif`; return g.measureText(s).width; }), all = wd.reduce((a, b) => a + b, 0), f = Math.min(1, (w - 22) / all); let x = cx - (all * f) / 2; bits.forEach(([s, ft, fill], k) => { text(s, x, yy, ft.replace(/[\d.]+px/, `${z * f}px`), fill); x += wd[k] * f; }); }
+      // par, through every bar
+      if (single) cells.forEach((_, i) => { const f = figs[i]; if (f?.ok) dash(a + w * i + 4, a + w * (i + 1) - 4, at(f.par)); });
+      else if (ok.length) {
+        dash(a - 4, b, py); const pz = small ? 13 : one ? 15 : 17, ly = Math.max(py, hy + pz + (small ? 1 : 4));
+        text(`${cells[0].level} par`, a - 10, ly - (small ? 2 : 4), `400 ${pz - 1}px ${SANS}`, dim, 'right', axis - 12); text(num(par, dg), a - 10, ly + pz - (small ? 1 : 0), `600 ${pz + 1}px ${SANS}`, ink, 'right', axis - 12);
+      }
+      // the figures stand at the foot of the bars, in one row and one size, clear of the par line
+      const lowest = Math.min(...ok.map((f) => { const q = base - at(f.lev); return Math.min(base - at(f.par) - 4, q < (small ? 18 : short ? 24 : one ? 34 : 50) ? Infinity : q); })), pad = short ? 5 : one ? 9 : 12, cap = Math.max(14, Math.min(small ? 27 : one ? 38 : 58, (lowest - pad - 5) / 0.72)); g.letterSpacing = '0px'; g.font = `600 100px ${BIG}, sans-serif`;
+      const nz = Math.min(cap, ...ok.map((f) => ((bar - 10) / g.measureText(num(f.lev, dg)).width) * 100));
+      cells.forEach((_, i) => {
+        const f = figs[i]; if (!f?.ok) return; const c = C(single ? 0 : i), x = a + w * (i + 0.5), t = at(f.lev), fits = base - t >= nz * 0.72 + pad + 4;
+        const clash = Math.abs(t - 6 - nz * 0.36 - at(f.par)) < nz * 0.36 + 7, ny = fits ? base - pad : clash ? at(f.par) - 7 : t - 6;
+        text(num(f.lev, dg), x, ny, `600 ${nz}px ${BIG}`, fits ? (look.dark ? '#150f22' : '#ffffff') : css(c), 'center');
+        if (f.lead) { const sr = small ? 6 : short ? 8 : 11, sy = (fits ? t : ny - nz * 0.72) - sr - 3, p = at(f.par); star(x, Math.abs(sy - p) < sr + 4 ? p - sr - 4 : sy, sr, ink); }
+      });
     });
     y += h + gap;
   }
 
-  // with one row there is space for the shape of each career
+  // with one row there is space for the shape of each career, on the same terms: from zero, with par through it
   if (tall && m.rows[0]) {
-    const row = m.rows[0], low = row.kind === 'bowl', h2 = sky2 + Math.min(spare, 40), left = single ? 0 : gutter, cw = (inner - left) / row.cells.length, solid = row.cells.flatMap((c) => c.years.filter((q) => !q.thin).map((q) => q.u)), hi = Math.min(2.2, Math.max(0.3, ...solid)), lo = Math.max(-0.9, Math.min(-0.15, ...solid)), t0 = y + 60, t1 = y + h2 - 36, at = (u: number) => t1 - ((Math.max(lo, Math.min(hi, u)) - lo) / (hi - lo)) * (t1 - t0), b = at(0);
+    const row = m.rows[0], low = row.kind === 'bowl', h2 = sky2 + Math.min(spare, 40), cw = (inner - axis - 14) / row.cells.length, size = (q: Year) => (low ? 1 - q.u : 1 + q.u), solid = row.cells.flatMap((c) => c.years.filter((q) => !q.thin).map(size)), hi = Math.min(3.2, Math.max(1.15, ...solid)), t0 = y + 44, b = y + h2 - 50, at = (v: number) => b - (Math.min(hi, v) / hi) * (b - t0), par = row.cells.find((c) => c.figs.length)?.figs[0]?.par;
     round(M, y, inner, h2, 24); g.fillStyle = look.panel; g.fill(); g.strokeStyle = look.edge; g.lineWidth = 1; g.stroke();
-    const tw = text('YEAR BY YEAR', M + 18, y + 28, `500 17px ${MONO}`, ink, 'left', 300, '2px'), dots = row.cells.some((c) => c.years.some((q) => q.thin));
-    text(`Yearly ${low ? 'bowling' : 'batting'} average against that era’s par, taller is better${dots ? `. Dot: too few ${low ? 'wickets' : 'dismissals'}` : ''}`, M + inner - 18, y + 28, `italic 400 20px ${SERIF}`, dim, 'right', inner - tw - 60);
-    g.setLineDash([5, 7]); g.strokeStyle = look.par; g.lineWidth = 1.6; g.beginPath(); g.moveTo(M + (single ? 14 : left - 2), b); g.lineTo(M + inner - 14, b); g.stroke(); g.setLineDash([]);
-    if (!single) { text('era par', M + left - 8, b - 8, `600 17px ${SANS}`, ink, 'right', left - 18); text('worse below', M + left - 8, b + 20, `400 15px ${SANS}`, dim, 'right', left - 14); }
-    const longest = Math.max(...row.cells.map((c) => (c.c ? c.c.span[1] - c.c.span[0] + 1 : 1))), bw = Math.min(18, (cw - 26) / longest);
+    const tw = text(`${low ? 'BOWLING' : 'BATTING'} AVERAGE BY YEAR`, M + 18, y + 28, `500 17px ${MONO}`, ink, 'left', 340, '1.5px'), dots = row.cells.some((c) => c.years.some((q) => q.thin)), over = solid.some((v) => v > hi);
+    text(`Adjusted to ${at4}. Bright: better than par${dots ? `. Dot: too few ${low ? 'wickets' : 'dismissals'}` : ''}${over ? '. Cut: off the scale' : ''}`, M + inner - 18, y + 28, `italic 400 20px ${SERIF}`, dim, 'right', inner - tw - 60);
+    const longest = Math.max(...row.cells.map((c) => (c.c ? c.c.span[1] - c.c.span[0] + 1 : 1))), bw = Math.min(20, (cw - 22) / longest), L0 = M + axis;
+    g.fillStyle = look.par; g.fillRect(L0 - 4, b, inner - axis - 10, 1.6); text('0', L0 - 11, b + 5, `400 16px ${SANS}`, dim, 'right');
     row.cells.forEach((c, i) => {
-      if (!c.c) return; const [y0, yn] = c.c.span, cx = M + left + cw * (i + 0.5), from = cx - (bw * (yn - y0 + 1)) / 2, tone = C(single ? 0 : i);
-      for (const q of c.years) { const x = from + (q.y - y0) * bw + bw / 2; if (q.thin) { g.beginPath(); g.arc(x, b, Math.min(3, bw * 0.3), 0, 7); g.fillStyle = css(tone, 0.8); g.fill(); continue; } const a = at(q.u); g.fillStyle = css(tone, q.u >= 0 ? 0.92 : 0.42); g.beginPath(); g.roundRect(x - bw * 0.37, Math.min(a, b), bw * 0.74, Math.max(2, Math.abs(a - b)), 2); g.fill(); }
+      if (!c.c) return; const [y0, yn] = c.c.span, cx = L0 + cw * (i + 0.5), from = cx - (bw * (yn - y0 + 1)) / 2, tone = C(single ? 0 : i);
+      for (const q of c.years) { const x = from + (q.y - y0) * bw + bw / 2; if (q.thin) { g.beginPath(); g.arc(x, b - 6, Math.min(3, bw * 0.3), 0, 7); g.fillStyle = css(tone, 0.8); g.fill(); continue; } const t = at(size(q)); g.fillStyle = css(tone, q.u >= 0 ? 1 : 0.42); g.beginPath(); g.roundRect(x - bw * 0.39, t, bw * 0.78, Math.max(2, b - t), [2, 2, 0, 0]); g.fill(); if (size(q) > hi) { g.beginPath(); g.moveTo(x - bw * 0.5, t + 12); g.lineTo(x + bw * 0.5, t + 7); g.strokeStyle = look.bg[1]; g.lineWidth = 3; g.stroke(); } }
       const peak = c.years.filter((q) => !q.thin).reduce<Year | null>((p, q) => (!p || q.u > p.u ? q : p), null);
-      if (peak) { const s = `best ${peak.y}`, F = `600 16px ${SANS}`; g.font = `${F}, sans-serif`; const half = g.measureText(s).width / 2, x = Math.max(cx - cw / 2 + half + 6, Math.min(cx + cw / 2 - half - 6, from + (peak.y - y0 + 0.5) * bw)); text(s, x, at(peak.u) - 7, F, ink, 'center'); }
-      text(`${single ? `${c.head} ` : ''}${range(c.c.span)}${c.gap ? ` · ${c.gap}` : ''}`, cx, y + h2 - 12, `400 17px ${SANS}`, dim, 'center', cw - 14);
+      if (peak) { const s = `best ${peak.y}`, F = `600 16px ${SANS}`; g.font = `${F}, sans-serif`; const px = from + (peak.y - y0 + 0.5) * bw, wide = g.measureText(s).width / 2, x = Math.max(cx - cw / 2 + wide + 4, Math.min(cx + cw / 2 - wide - 4, px)); g.beginPath(); g.moveTo(px, b + 4); g.lineTo(px - 5, b + 11); g.lineTo(px + 5, b + 11); g.fillStyle = ink; g.fill(); text(s, x, b + 25, F, ink, 'center'); }
+      text(`${single ? `${c.head} ` : ''}${range(c.c.span)}${c.gap ? ` · ${c.gap}` : ''}`, cx, y + h2 - 8, `400 16px ${SANS}`, dim, 'center', cw - 10);
     });
+    dash(L0 - 4, M + inner - 14, at(1));
+    text(single || !par ? 'par' : `${row.cells[0].level} par`, L0 - 10, at(1) - 4, `400 16px ${SANS}`, dim, 'right', axis - 12); if (!single && par) text(num(par, 1), L0 - 10, at(1) + 17, `600 18px ${SANS}`, ink, 'right', axis - 12);
   }
 
   // small print
   const f0 = H - foot + 34;
-  text(`Bars show distance from ${at4} par. Averages and rates each have their own scale.`, M, f0, `400 20px ${SANS}`, ink, 'left', inner);
+  text(`Every bar starts at zero. Each statistic has its own scale. The dashed line is ${at4} par.`, M, f0, `400 20px ${SANS}`, ink, 'left', inner);
   const w1 = text('Standing among contemporaries, not who would win.', M, f0 + 28, `400 20px ${SANS}`, ink, 'left', inner);
   text('LEVEL PITCH · Full methodology via link in post', W - M, f0 + 28, `600 18px ${SANS}`, ink, 'right', inner - w1 - 24);
   const cr = spec.ids.filter((_, i) => faces[i]).map((p) => { const q = creditOf(p)!; return `${surname(p)}: ${q.by.length > 34 ? `${q.by.slice(0, 32)}…` : q.by}, ${q.lic}`; });
